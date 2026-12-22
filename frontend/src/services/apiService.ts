@@ -6,18 +6,26 @@ import { Ders, ExportAyarlari, Kazanim, Konu, KullaniciProfili, Soru } from '../
 
 const STORAGE_API_URL = 'mgtest_api_base_url';
 const STORAGE_USER = 'mgtest_current_user';
-export const DEFAULT_API_BASE_URL = 'http://mehmetg.tryasp.net';
+export const DEFAULT_API_BASE_URL = 'https://ogretmenajanda.runasp.net';
 
 export function getApiPrefix(): string {
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.pathname.startsWith('/mgtest')) {
-    return '/api/mgtest';
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    if (window.location.pathname.startsWith('/mgtest') || window.location.hostname.includes('ogretmenajanda')) {
+      return '/api/mgtest';
+    }
+    if (window.location.port === '5079') {
+      return '/api/mgtest';
+    }
+    return '/api';
   }
-  return '/api';
+  return '/api/mgtest';
 }
 
 export async function getApiBaseUrl(): Promise<string> {
   const saved = await AsyncStorage.getItem(STORAGE_API_URL);
-  if (saved) return saved.replace(/\/+$/, '');
+  if (saved && !saved.toLowerCase().includes('mehmetg.tryasp.net')) {
+    return saved.replace(/\/+$/, '');
+  }
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
     return window.location.origin.replace(/\/+$/, '');
   }

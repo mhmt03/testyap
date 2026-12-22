@@ -267,7 +267,7 @@ export function SettingsScreen({ user, onUserUpdated, onLogout }: Props) {
           value={serverUrl}
           onChangeText={setServerUrl}
           autoCapitalize="none"
-          placeholder="http://mehmetg.tryasp.net"
+          placeholder="https://ogretmenajanda.runasp.net"
         />
         <TouchableOpacity style={styles.secondaryBtn} onPress={handleSaveServer}>
           <Text style={styles.secondaryBtnText}>Sunucu Adresini Kaydet</Text>
