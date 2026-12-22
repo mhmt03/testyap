@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+dist*/
+backend/bin/
+backend/obj/
+backend/build2/
+backend/TempFiles/
+backend/Logs/
+backend/db/*.db
+frontend/android/.gradle/
+frontend/android/app/build/
+frontend/android/build/
+*.apk
