@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "testYap",
+    "slug": "test-yap-mobil",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mhmt03.testyap"
+    },
+    "android": {
+      "package": "com.mhmt03.testyap",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "cli": {
+      "appVersionSource": "remote"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "2c4826c6-204a-4035-afa5-0027537820e1"
+      }
+    },
+    "owner": "gunnermg"
+  }
+}
