@@ -144,7 +144,7 @@ export function createDefaultAlanlar(): OptikAlan[] {
   ];
 }
 
-export function createPresetBloklar(preset: OptikPreset): OptikBlok[] {
+export function createPresetBloklar(preset: OptikPreset, quizSoruSayisi = 20): OptikBlok[] {
   if (preset === 'custom') {
     return [
       { id: 'blk_title', tip: 'metin', x: 0.03, y: 0.02, w: 0.78, h: 0.07, label: 'Başlık', metin: 'SINAV CEVAP KAĞIDI' },
@@ -181,10 +181,12 @@ export function createPresetBloklar(preset: OptikPreset): OptikBlok[] {
     ];
   }
 
-  // Quiz (20 Soru) - Sayfayı verimli dolduran büyük baloncuklar
+  // Quiz (ayarlanabilir soru sayısı) - Sayfayı verimli dolduran büyük baloncuklar
+  const quizCount = Math.max(1, Math.min(100, Math.round(quizSoruSayisi || 20)));
+  const quizSutun: 1 | 2 | 3 = quizCount > 45 ? 3 : quizCount > 20 ? 2 : 1;
   return [
     ...headerBlocks,
-    { id: 'blk_q1', tip: 'soru', x: 0.03, y: 0.45, w: 0.45, h: 0.50, label: 'Genel Test', soruSayisi: 20, baslangicNo: 1, secenekSayisi: 5 },
+    { id: 'blk_q1', tip: 'soru', x: 0.03, y: 0.45, w: 0.45, h: 0.50, label: 'Genel Test', soruSayisi: quizCount, sutunSayisi: quizSutun, baslangicNo: 1, secenekSayisi: 5 },
   ];
 }
 
@@ -253,9 +255,10 @@ export function syncAutoBlockSizes(
   });
 }
 
-export function createPresetSablon(preset: OptikPreset): OptikSablon {
+export function createPresetSablon(preset: OptikPreset, quizSoruSayisi = 20): OptikSablon {
   const code = `OPT-${preset.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-  const rawBloklar = createPresetBloklar(preset);
+  const quizCount = Math.max(1, Math.min(100, Math.round(quizSoruSayisi || 20)));
+  const rawBloklar = createPresetBloklar(preset, quizCount);
   const bolumler = rawBloklar
     .filter((b) => b.tip === 'soru')
     .map((b) => ({ ad: b.label, soruSayisi: b.soruSayisi || 20 }));
@@ -268,7 +271,7 @@ export function createPresetSablon(preset: OptikPreset): OptikSablon {
         : preset === 'ayt'
         ? 'AYT Tam Optik (160 Soru)'
         : preset === 'quiz'
-        ? 'Kısa Quiz (20 Soru)'
+        ? `Kısa Quiz (${quizCount} Soru)`
         : 'Özel Boş Optik Form',
     preset,
     kagitBoyutu: 'A4',
@@ -441,6 +444,9 @@ function renderSingleSheetHtml(sablon: OptikSablon, student?: OptikOgrenci): str
   const numColPx = 6.5 * pxPerMmX;
   let qrHtml = '';
 
+  const hasOgrenciBlok = bloklar.some((b) => b.tip === 'ogrenci');
+  let studentInfoRenderedInMetin = false;
+
   for (const b of bloklar) {
     const bx = toX(b.x);
     const by = toY(b.y);
@@ -492,6 +498,17 @@ function renderSingleSheetHtml(sablon: OptikSablon, student?: OptikOgrenci): str
       };
       const titleLines = wrapSvgText(title, 12, bw);
       const subLines = sub ? wrapSvgText(sub, 9.5, bw) : [];
+      const stuLines =
+        sablon.kisiyeOzelMi && !hasOgrenciBlok && !studentInfoRenderedInMetin
+          ? wrapSvgText(
+              student
+                ? `ÖĞRENCİ: ${`${student.ad} ${student.soyad}`.trim()} • NO: ${student.numara || '-'} • SINIF: ${`${student.sinif || ''} ${student.sube || ''}`.trim() || '-'}`
+                : 'ÖĞRENCİ: ÖĞRENCİ AD SOYAD • NO: ------ • SINIF: --',
+              10.5,
+              bw
+            )
+          : [];
+      if (stuLines.length > 0) studentInfoRenderedInMetin = true;
       let curY = by + 16;
       const maxY = by + bh - 4;
       for (const ln of titleLines) {
@@ -504,6 +521,11 @@ function renderSingleSheetHtml(sablon: OptikSablon, student?: OptikOgrenci): str
         svgParts.push(`<text x="${(bx + 8).toFixed(1)}" y="${curY.toFixed(1)}" font-size="9.5" fill="#475569">${escapeXml(ln)}</text>`);
         curY += 12;
       }
+      for (const ln of stuLines) {
+        if (curY > maxY) break;
+        svgParts.push(`<text x="${(bx + 8).toFixed(1)}" y="${curY.toFixed(1)}" font-size="10.5" font-weight="bold" fill="#0f172a">${escapeXml(ln)}</text>`);
+        curY += 13;
+      }
       continue;
     }
 
@@ -512,8 +534,31 @@ function renderSingleSheetHtml(sablon: OptikSablon, student?: OptikOgrenci): str
       const stuNo = student?.numara || '------';
       const stuClass = student ? `${student.sinif || ''} ${student.sube || ''}`.trim() : '--';
       svgParts.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="6" fill="#eff6ff" stroke="#1e3a8a" stroke-width="1.2" />`);
-      svgParts.push(`<text x="${(bx + 10).toFixed(1)}" y="${(by + 20).toFixed(1)}" font-size="12" font-weight="bold" fill="#0f172a">ÖĞRENCİ: ${escapeXml(stuName)}</text>`);
-      svgParts.push(`<text x="${(bx + 10).toFixed(1)}" y="${(by + 38).toFixed(1)}" font-size="11" fill="#1e293b">NO: ${escapeXml(stuNo)}  •  SINIF/ŞUBE: ${escapeXml(stuClass)}</text>`);
+      const approxCharW = 11 * 0.56;
+      const maxChars = Math.max(10, Math.floor((bw - 18) / approxCharW));
+      const wrapStu = (txt: string): string[] => {
+        const words = txt.split(/\s+/).filter(Boolean);
+        const lines: string[] = [];
+        let cur = '';
+        for (const w of words) {
+          if (!cur) cur = w;
+          else if ((cur + ' ' + w).length <= maxChars) cur += ' ' + w;
+          else { lines.push(cur); cur = w; }
+        }
+        if (cur) lines.push(cur);
+        return lines;
+      };
+      const lines = [
+        ...wrapStu(`ÖĞRENCİ: ${stuName}`),
+        ...wrapStu(`NO: ${stuNo}  •  SINIF/ŞUBE: ${stuClass}`),
+      ];
+      let curY = by + 18;
+      const maxY = by + bh - 4;
+      lines.forEach((ln, idx) => {
+        if (curY > maxY) return;
+        svgParts.push(`<text x="${(bx + 9).toFixed(1)}" y="${curY.toFixed(1)}" font-size="${idx === 0 ? '11.5' : '10.5'}" font-weight="${idx === 0 ? 'bold' : 'normal'}" fill="${idx === 0 ? '#0f172a' : '#1e293b'}">${escapeXml(ln)}</text>`);
+        curY += 15;
+      });
       continue;
     }
 

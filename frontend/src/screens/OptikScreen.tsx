@@ -61,7 +61,9 @@ type OptikSubMode = 'design' | 'generate' | 'scan';
 export function OptikScreen({ user, bridgeSession }: Props) {
   const [subMode, setSubMode] = useState<OptikSubMode>('design');
   const [templates, setTemplates] = useState<OptikSablon[]>([]);
-  const [sablon, setSablon] = useState<OptikSablon>(() => createPresetSablon('quiz'));
+  const [quizSoruSayisi, setQuizSoruSayisi] = useState<number>(20);
+  const [quizSoruInput, setQuizSoruInput] = useState<string>('20');
+  const [sablon, setSablon] = useState<OptikSablon>(() => createPresetSablon('quiz', 20));
   const [savingTpl, setSavingTpl] = useState(false);
   const [pushingBridge, setPushingBridge] = useState(false);
   const [hasDesignError, setHasDesignError] = useState(false);
@@ -104,6 +106,8 @@ export function OptikScreen({ user, bridgeSession }: Props) {
   const [lookupStudentNameByNumber, setLookupStudentNameByNumber] = useState<boolean>(true);
   const [okumaDerinligi, setOkumaDerinligi] = useState<1 | 2 | 3>(2);
   const [cropQueueIdx, setCropQueueIdx] = useState<number | null>(null);
+  const [lastScannedImages, setLastScannedImages] = useState<{ fileName: string; base64Data: string }[]>([]);
+  const [cropLastIdx, setCropLastIdx] = useState<number | null>(null);
   const [testDropdownOpen, setTestDropdownOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{
     title: string;
@@ -310,6 +314,94 @@ export function OptikScreen({ user, bridgeSession }: Props) {
       ? sablon.bloklar.filter((b) => b.tip === 'soru').reduce((s, b) => s + (b.soruSayisi || 0), 0)
       : sablon.bolumler.reduce((s, b) => s + (b.soruSayisi || 0), 0);
 
+  const ensureStudentInfoBlock = (bloks: NonNullable<OptikSablon['bloklar']>) => {
+    const nextBloks = [...bloks];
+    if (!nextBloks.some((b) => b.tip === 'ogrenci')) {
+      const hiddenAlans = nextBloks.filter((b) => b.tip === 'alan' && b.fieldKey !== 'kitapcik');
+      if (hiddenAlans.length > 0) {
+        const minX = Math.min(...hiddenAlans.map((b) => b.x));
+        const minY = Math.min(...hiddenAlans.map((b) => b.y));
+        const maxX = Math.max(...hiddenAlans.map((b) => b.x + b.w));
+        const maxY = Math.max(...hiddenAlans.map((b) => b.y + b.h));
+        nextBloks.push({
+          id: 'blk_stu_info',
+          tip: 'ogrenci' as const,
+          x: Number(minX.toFixed(4)),
+          y: Number(minY.toFixed(4)),
+          w: Number(Math.max(0.42, Math.min(0.75, maxX - minX)).toFixed(4)),
+          h: Number(Math.max(0.09, Math.min(0.16, maxY - minY)).toFixed(4)),
+          label: 'Öğrenci Bilgi Kutusu',
+        });
+      } else if (!nextBloks.some((b) => b.tip === 'metin')) {
+        nextBloks.push({
+          id: 'blk_stu_info',
+          tip: 'ogrenci' as const,
+          x: 0.03,
+          y: 0.09,
+          w: 0.56,
+          h: 0.12,
+          label: 'Öğrenci Bilgi Kutusu',
+        });
+      }
+    }
+    if (!nextBloks.some((b) => b.tip === 'qr')) {
+      nextBloks.push({
+        id: 'blk_qr',
+        tip: 'qr' as const,
+        x: 0.82,
+        y: 0.02,
+        w: 0.14,
+        h: 0.13,
+        label: 'QR Kod',
+      });
+    }
+    return nextBloks;
+  };
+
+  const applyQuizSoruSayisi = (rawCount: number) => {
+    const count = Math.max(1, Math.min(100, Math.round(rawCount)));
+    const sutun: 1 | 2 | 3 = count > 45 ? 3 : count > 20 ? 2 : 1;
+    setQuizSoruSayisi(count);
+    setQuizSoruInput(String(count));
+    setSablon((s) => {
+      const mevcutBloklar = s.bloklar || [];
+      const soruIdx = mevcutBloklar.findIndex((b) => b.tip === 'soru');
+      const guncelBloklar =
+        soruIdx >= 0
+          ? mevcutBloklar.map((b, idx) =>
+              idx === soruIdx ? { ...b, soruSayisi: count, sutunSayisi: sutun } : b
+            )
+          : [
+              ...mevcutBloklar,
+              {
+                id: 'blk_q1',
+                tip: 'soru' as const,
+                x: 0.03,
+                y: 0.45,
+                w: 0.45,
+                h: 0.50,
+                label: 'Genel Test',
+                soruSayisi: count,
+                sutunSayisi: sutun,
+                baslangicNo: 1,
+                secenekSayisi: s.secenekSayisi,
+              },
+            ];
+      const syncedBloklar = syncAutoBlockSizes(guncelBloklar, s);
+      const syncedBolumler = syncedBloklar
+        .filter((b) => b.tip === 'soru')
+        .map((b) => ({ ad: b.label, soruSayisi: b.soruSayisi || count }));
+      const nextAd =
+        !s.ad || /^Kısa Quiz \(\d+ Soru\)$/.test(s.ad) ? `Kısa Quiz (${count} Soru)` : s.ad;
+      return {
+        ...s,
+        ad: nextAd,
+        bloklar: syncedBloklar,
+        bolumler: syncedBolumler.length > 0 ? syncedBolumler : [{ ad: 'Genel Test', soruSayisi: count }],
+      };
+    });
+  };
+
   const handleBloklarChange = (nextBloklar: NonNullable<OptikSablon['bloklar']>) => {
     const syncedBolumler = nextBloklar
       .filter((b) => b.tip === 'soru')
@@ -408,7 +500,11 @@ export function OptikScreen({ user, bridgeSession }: Props) {
         return;
       }
       setStudents(parsed);
-      setSablon((s) => ({ ...s, kisiyeOzelMi: true }));
+      setSablon((s) => ({
+        ...s,
+        kisiyeOzelMi: true,
+        bloklar: ensureStudentInfoBlock(s.bloklar || []),
+      }));
       Alert.alert('Öğrenciler Yüklendi', `${parsed.length} öğrenci için kişiye özel form hazır.`);
     } catch (e: any) {
       Alert.alert('Excel Hatası', e?.message || 'Öğrenci listesi okunamadı.');
@@ -769,8 +865,12 @@ export function OptikScreen({ user, bridgeSession }: Props) {
     }
   };
 
-  const handleRunScan = async () => {
-    if (queuedImages.length === 0) {
+  const handleRunScan = async (
+    overrideImages?: { fileName: string; base64Data: string }[],
+    forceReplaceResults = false
+  ) => {
+    const imagesToScan = overrideImages ?? queuedImages;
+    if (imagesToScan.length === 0) {
       Alert.alert('Form Yok', 'Önce en az bir taranmış optik form görseli seçin.');
       return;
     }
@@ -781,7 +881,7 @@ export function OptikScreen({ user, bridgeSession }: Props) {
     try {
       const decodedList: (DecodedMiniOptikQr | null)[] = [];
       const enriched = await Promise.all(
-        queuedImages.map(async (item, idx) => {
+        imagesToScan.map(async (item, idx) => {
           const rawQr = (readStudentFromQr || readKeyFromQr)
             ? await decodeQrFromBase64(item.base64Data)
             : undefined;
@@ -878,7 +978,7 @@ export function OptikScreen({ user, bridgeSession }: Props) {
         fixedTxt: mappedFixed,
       };
       setScanResponse((prev) => {
-        if (cumulativeMode && prev && prev.results.length > 0) {
+        if (cumulativeMode && !forceReplaceResults && prev && prev.results.length > 0) {
           return {
             results: [...prev.results, ...finalResp.results],
             fixedTxt: [prev.fixedTxt, finalResp.fixedTxt].filter(Boolean).join('\n'),
@@ -887,8 +987,13 @@ export function OptikScreen({ user, bridgeSession }: Props) {
         }
         return finalResp;
       });
-      if (cumulativeMode) {
+      if (overrideImages) {
+        setLastScannedImages(imagesToScan);
+      } else if (cumulativeMode) {
+        setLastScannedImages((prev) => [...prev, ...imagesToScan]);
         setQueuedImages([]);
+      } else {
+        setLastScannedImages(imagesToScan);
       }
     } catch (e: any) {
       Alert.alert('Okuma Hatası', e?.message || 'Optik formlar okunamadı.');
@@ -995,7 +1100,7 @@ export function OptikScreen({ user, bridgeSession }: Props) {
               <View style={styles.chipRow}>
                 {(
                   [
-                    { key: 'quiz', label: 'Quiz (20 Soru)' },
+                    { key: 'quiz', label: `Quiz (${quizSoruSayisi} Soru)` },
                     { key: 'tyt', label: 'TYT (120 Soru)' },
                     { key: 'ayt', label: 'AYT (160 Soru)' },
                     { key: 'custom', label: 'Özel Form' },
@@ -1004,7 +1109,13 @@ export function OptikScreen({ user, bridgeSession }: Props) {
                   <TouchableOpacity
                     key={p.key}
                     style={[styles.chip, sablon.preset === p.key && styles.chipActive]}
-                    onPress={() => setSablon(createPresetSablon(p.key))}
+                    onPress={() =>
+                      setSablon(
+                        p.key === 'quiz'
+                          ? createPresetSablon('quiz', quizSoruSayisi)
+                          : createPresetSablon(p.key)
+                      )
+                    }
                   >
                     <Text style={[styles.chipText, sablon.preset === p.key && styles.chipTextActive]}>
                       {p.label}
@@ -1012,6 +1123,43 @@ export function OptikScreen({ user, bridgeSession }: Props) {
                   </TouchableOpacity>
                 ))}
               </View>
+
+              {sablon.preset === 'quiz' && (
+                <View style={{ marginTop: 10 }}>
+                  <Text style={styles.label}>Quiz Soru Sayısı</Text>
+                  <View style={[styles.chipRow, { alignItems: 'center' }]}>
+                    {[5, 10, 15, 20, 25, 30, 40, 50].map((qCount) => (
+                      <TouchableOpacity
+                        key={qCount}
+                        style={[styles.chip, quizSoruSayisi === qCount && styles.chipActive]}
+                        onPress={() => applyQuizSoruSayisi(qCount)}
+                      >
+                        <Text style={[styles.chipText, quizSoruSayisi === qCount && styles.chipTextActive]}>
+                          {qCount}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ fontSize: 12, color: '#475569', fontWeight: '600' }}>Özel:</Text>
+                      <TextInput
+                        style={[styles.input, { width: 64, marginBottom: 0, textAlign: 'center', paddingVertical: 5 }]}
+                        value={quizSoruInput}
+                        onChangeText={(txt) => {
+                          const cleaned = txt.replace(/[^0-9]/g, '');
+                          setQuizSoruInput(cleaned);
+                          const parsed = parseInt(cleaned, 10);
+                          if (!Number.isNaN(parsed) && parsed >= 1) {
+                            applyQuizSoruSayisi(parsed);
+                          }
+                        }}
+                        keyboardType="number-pad"
+                        maxLength={3}
+                        placeholder="20"
+                      />
+                    </View>
+                  </View>
+                </View>
+              )}
 
               <Text style={styles.label}>Şablon Adı</Text>
               <TextInput
@@ -1158,40 +1306,17 @@ export function OptikScreen({ user, bridgeSession }: Props) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>Öğrenci bilgilerini formda metin olarak bas</Text>
                   <Text style={{ fontSize: 11, color: '#64748b' }}>
-                    Açıkken Ad/Soyad/No baloncukları gizlenir; Excel'den gelen öğrenci bilgileri köşeye yazılır.
+                    Açıkken Ad/Soyad/No baloncukları gizlenir; öğrenci bilgileri tasarımınızdaki Öğrenci veya Metin/Bilgi kutusunun içine yazılır.
                   </Text>
                 </View>
                 <Switch
                   value={!!sablon.kisiyeOzelMi}
                   onValueChange={(val) =>
-                    setSablon((s) => {
-                      let nextBloks = [...(s.bloklar || [])];
-                      if (val) {
-                        if (!nextBloks.some((b) => b.tip === 'ogrenci')) {
-                          nextBloks.push({
-                            id: 'blk_stu_info',
-                            tip: 'ogrenci' as const,
-                            x: 0.03,
-                            y: 0.09,
-                            w: 0.56,
-                            h: 0.12,
-                            label: 'Öğrenci Bilgi Kutusu',
-                          });
-                        }
-                        if (!nextBloks.some((b) => b.tip === 'qr')) {
-                          nextBloks.push({
-                            id: 'blk_qr',
-                            tip: 'qr' as const,
-                            x: 0.82,
-                            y: 0.02,
-                            w: 0.14,
-                            h: 0.13,
-                            label: 'QR Kod',
-                          });
-                        }
-                      }
-                      return { ...s, kisiyeOzelMi: val, bloklar: nextBloks };
-                    })
+                    setSablon((s) => ({
+                      ...s,
+                      kisiyeOzelMi: val,
+                      bloklar: val ? ensureStudentInfoBlock(s.bloklar || []) : s.bloklar,
+                    }))
                   }
                 />
               </View>
@@ -1686,7 +1811,7 @@ export function OptikScreen({ user, bridgeSession }: Props) {
 
               <TouchableOpacity
                 style={[styles.primaryBtn, { backgroundColor: '#16a34a' }]}
-                onPress={handleRunScan}
+                onPress={() => handleRunScan()}
                 disabled={scanning}
               >
                 {scanning ? (
@@ -1992,14 +2117,81 @@ export function OptikScreen({ user, bridgeSession }: Props) {
             {scanResponse && (
               <>
                 <View style={styles.card}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <Text style={styles.cardTitle}>
                       Okuma Sonuçları ({scanResponse.results.length} Form)
                     </Text>
-                    <TouchableOpacity onPress={() => setScanResponse(null)}>
+                    <TouchableOpacity onPress={() => { setScanResponse(null); setLastScannedImages([]); }}>
                       <Text style={{ fontSize: 12, fontWeight: '700', color: '#dc2626' }}>Listeyi Temizle</Text>
                     </TouchableOpacity>
                   </View>
+                  {lastScannedImages.length > 0 && (
+                    <View
+                      style={{
+                        backgroundColor: '#f8fafc',
+                        borderWidth: 1,
+                        borderColor: '#cbd5e1',
+                        borderRadius: 10,
+                        padding: 10,
+                        marginBottom: 8,
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155' }}>
+                          Hassasiyet &amp; Tekrar Okuma:
+                        </Text>
+                        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {([
+                            { d: 1, lbl: 'Normal' },
+                            { d: 2, lbl: 'Hassas' },
+                            { d: 3, lbl: 'Çok Derin' },
+                          ] as const).map((opt) => (
+                            <TouchableOpacity
+                              key={opt.d}
+                              onPress={() => setOkumaDerinligi(opt.d)}
+                              style={{
+                                paddingHorizontal: 9,
+                                paddingVertical: 4,
+                                borderRadius: 7,
+                                borderWidth: 1,
+                                borderColor: okumaDerinligi === opt.d ? '#1e3a8a' : '#cbd5e1',
+                                backgroundColor: okumaDerinligi === opt.d ? '#1e3a8a' : '#fff',
+                              }}
+                            >
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: okumaDerinligi === opt.d ? '#fff' : '#334155' }}>
+                                {opt.lbl}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                          <TouchableOpacity
+                            onPress={() => handleRunScan(lastScannedImages, true)}
+                            disabled={scanning}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                              backgroundColor: '#16a34a',
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 7,
+                            }}
+                          >
+                            {scanning ? (
+                              <ActivityIndicator size="small" color="#fff" />
+                            ) : (
+                              <>
+                                <Ionicons name="refresh" size={14} color="#fff" />
+                                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#fff' }}>
+                                  Çekili Resimleri Tekrar Okut
+                                </Text>
+                              </>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    </View>
+                  )}
                   {scanResponse.results.map((r, i) => (
                     <View key={i} style={styles.resultRow}>
                       <View style={{ flex: 1, gap: 2 }}>
@@ -2020,6 +2212,15 @@ export function OptikScreen({ user, bridgeSession }: Props) {
                         )}
                       </View>
                       <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                        {lastScannedImages[i] && (
+                          <TouchableOpacity
+                            style={[styles.previewBtn, { backgroundColor: '#fef3c7', borderColor: '#f59e0b' }]}
+                            onPress={() => setCropLastIdx(i)}
+                          >
+                            <Ionicons name="crop" size={16} color="#b45309" />
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: '#92400e' }}>Kırp</Text>
+                          </TouchableOpacity>
+                        )}
                         <TouchableOpacity
                           style={[styles.previewBtn, { backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }]}
                           onPress={() => {
@@ -2546,6 +2747,27 @@ export function OptikScreen({ user, bridgeSession }: Props) {
             prev.map((item, i) => (i === cropQueueIdx ? { ...item, base64Data: cropped } : item))
           );
           setCropQueueIdx(null);
+        }}
+      />
+      <ImageCropperModal
+        visible={cropLastIdx !== null && !!lastScannedImages[cropLastIdx]}
+        imageUri={cropLastIdx !== null ? lastScannedImages[cropLastIdx]?.base64Data || null : null}
+        onClose={() => setCropLastIdx(null)}
+        onCropped={(cropped) => {
+          if (cropLastIdx === null) return;
+          const nextLast = lastScannedImages.map((item, i) =>
+            i === cropLastIdx ? { ...item, base64Data: cropped } : item
+          );
+          setLastScannedImages(nextLast);
+          setQueuedImages((prev) =>
+            prev.map((item, i) =>
+              i === cropLastIdx && item.fileName === lastScannedImages[cropLastIdx]?.fileName
+                ? { ...item, base64Data: cropped }
+                : item
+            )
+          );
+          setCropLastIdx(null);
+          handleRunScan(nextLast, true);
         }}
       />
     </View>
